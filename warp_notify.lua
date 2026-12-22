@@ -60,7 +60,9 @@ local function numberPrompt(label,default,low,high)
 end
 if args[1]=="setup" then
     print("CASINO RECEPTION - SETUP")
-    local c={recorders={},chatColors=true}
+    local previous=readData(CONFIG,{})
+    local c={recorders={},chatColors=previous.chatColors~=false,
+        templates=previous.templates,style=previous.style}
     print("Private notifications: Aziankevvv only")
     c.sensor=pick("Entity Sensor",sensorMethods)
     c.box=pick("Computronics Chat Box",boxMethods)
@@ -104,6 +106,128 @@ local function setStyle(style)
     print("Chat style: "..style)
 end
 if args[1]=="style" then setStyle(args[2]);return end
+-- Editable templates are stored in the same persistent config as the palette.
+local FIELDS={
+    {"pending","First welcome (owner reached)"},
+    {"approved","Approved welcome"},
+    {"offline","First welcome (owner unavailable)"},
+    {"alert","Private owner alert"},
+    {"prefix","Local Chat Box name"},
+}
+local function defaultTemplate(key)
+    local pair=STYLES[cfg.style] or STYLES.aqua
+    local body,nick="&"..pair[1],"&"..pair[2]
+    local defaults={
+        pending="&cWelcome to the Casino, {player}! {owner} has been notified and will help with your bank card and claim access. Please wait.",
+        approved=body.."Welcome to the &6Casino"..body..", "..nick.."{player}"..body.."! &eGood Luck&a and enjoy winning!",
+        offline="&cWelcome, {player}! No owner is available right now. Please wait for assistance.",
+        alert="&c[CASINO] {player} needs claim access and a Floppy Disk!",
+        prefix="&6Casino",
+    }
+    return defaults[key]
+end
+local function template(key)
+    return type(cfg.templates)=="table" and cfg.templates[key] or defaultTemplate(key)
+end
+local function compile(raw,player,owner)
+    raw=raw:gsub("{player}",function() return player or "Player" end):gsub("{owner}",function() return owner or OWNERS[1] end)
+    local plain,styled={},{}
+    local i=1
+    while i<=#raw do
+        local c=raw:sub(i,i)
+        local nextCode=raw:sub(i+1,i+1):lower()
+        if c=="&" and nextCode=="&" then
+            plain[#plain+1]="&";styled[#styled+1]="&";i=i+2
+        elseif c=="&" and #nextCode==1 and nextCode:match("^[0-9a-fklmnor]$") then
+            styled[#styled+1]=SECTION..nextCode;i=i+2
+        else
+            plain[#plain+1]=c;styled[#styled+1]=c;i=i+1
+        end
+    end
+    return table.concat(plain),table.concat(styled)..SECTION.."r"
+end
+local function setTemplate(key,value)
+    if type(cfg.templates)~="table" then cfg.templates={} end
+    if value==":default" then cfg.templates[key]=nil;writeData(CONFIG,cfg);return true end
+    if #value>400 or value:find("[^ -~]") then return false,"Use printable ASCII and & formatting codes (max 400 characters)." end
+    if key=="prefix" and (value:find("{player}",1,true) or value:find("{owner}",1,true)) then
+        return false,"The Chat Box name is fixed, without player placeholders."
+    end
+    local plain=compile(value,string.rep("W",16),OWNERS[1])
+    local limit=key=="alert" and 100 or key=="prefix" and 24 or 240
+    if plain:match("^%s*$") or #plain>limit then return false,"Visible text must contain 1-"..limit.." characters, including names." end
+    if key=="prefix" and (plain:find("[",1,true) or plain:find("]",1,true)) then
+        return false,"Do not type brackets; the Chat Box adds them automatically."
+    end
+    cfg.templates[key]=value;writeData(CONFIG,cfg);return true
+end
+local PREVIEW_COLORS={
+    ["0"]="black",["1"]="blue",["2"]="green",["3"]="cyan",["4"]="red",["5"]="purple",
+    ["6"]="orange",["7"]="lightGray",["8"]="gray",["9"]="blue",a="lime",b="cyan",
+    c="red",d="magenta",e="yellow",f="white",r="white",
+}
+local function preview(key)
+    local plain,styled=compile(template(key),"Aziankevvv",OWNERS[1])
+    if not (term and term.isColor and term.isColor() and term.setTextColor and colors) then print(plain);return end
+    local previous=term.getTextColor()
+    if key=="prefix" then write("[") end
+    local i=1
+    while i<=#styled do
+        local c=styled:sub(i,i)
+        if c==SECTION and i<#styled then
+            local tone=PREVIEW_COLORS[styled:sub(i+1,i+1)]
+            if tone then term.setTextColor(colors[tone]) end
+            i=i+2
+        else
+            local j=styled:find(SECTION,i,true) or (#styled+1)
+            write(styled:sub(i,j-1));i=j
+        end
+    end
+    if key=="prefix" then write("]") end
+    term.setTextColor(previous);print("")
+    print("(Computer preview: chat formatting depends on the server.)")
+end
+local function editor()
+    while true do
+        cprint("CASINO CHAT EDITOR","yellow")
+        for i,field in ipairs(FIELDS) do print(i..". "..field[2]) end
+        print("6. Preview all   7. Color / format codes")
+        print("0. Back")
+        write("Select: ");local answer=read()
+        if answer=="0" or answer=="quit" then return end
+        if answer=="6" then
+            for _,field in ipairs(FIELDS) do print(field[2]..":");preview(field[1]) end
+        elseif answer=="7" then
+            print("&0 black &1 dark blue &2 dark green")
+            print("&3 dark aqua &4 dark red &5 purple")
+            print("&6 gold &7 gray &8 dark gray")
+            print("&9 blue &a green &b aqua &c red")
+            print("&d pink &e yellow &f white")
+            print("&l bold &o italic &n underline")
+            print("&m strike &k obfuscated &r reset")
+            print("&& literal ampersand")
+            print("{player} visitor name; {owner} owner name")
+        else
+            local field=FIELDS[tonumber(answer) or 0]
+            if field then
+                local key=field[1]
+                print(field[2])
+                print("Current template:")
+                print(template(key))
+                preview(key)
+                print("Enter new text, Enter to keep, :default to reset.")
+                if key=="alert" then print("Private alert: 100 visible characters maximum.") end
+                write("> ");local value=read()
+                if value~="" then
+                    local okay,why=setTemplate(key,value)
+                    if okay then cprint("Saved.","lime");preview(key)
+                    else cprint(why,"red") end
+                end
+            end
+        end
+    end
+end
+if args[1]=="editor" then editor();return end
 local function colored(message,tone)
     -- Unapproved arrivals and private claim-access notices are red.
     -- Plethora servers may reject formatting; sendChat then delivers plain text.
@@ -130,11 +254,11 @@ local function colored(message,tone)
     return prefix..plain..body..SECTION.."r"
 end
 local call
-local function sendChat(name,method,message,tone,...)
+local function sendChat(name,method,message,tone,formatted,...)
     -- Try normal Minecraft formatting, but obey server restrictions.
     -- If rejected, retry plain text to the SAME recipient only.
     if cfg.chatColors~=false then
-        local ok,result=call(name,method,colored(message,tone),...)
+        local ok,result=call(name,method,formatted or colored(message,tone),...)
         if ok and result~=false then return true,result end
     end
     local ok,result=call(name,method,message,...)
@@ -145,12 +269,12 @@ call=function(name,method,...)
     if not peripheral.isPresent(name) then return false,"Missing "..name end
     return pcall(peripheral.call,name,method,...)
 end
-local function tell(owner,message)
+local function tell(owner,message,formatted)
     local name=cfg.recorders[owner]
     if not supports(name,recorderMethods) then return false end
-    return sendChat(name,"tell",message,"c")
+    return sendChat(name,"tell",message,"c",formatted)
 end
-local function localChat(message,tone)
+local function localChat(message,tone,formatted)
     if not supports(cfg.box,boxMethods) then return false,"Missing local Chat Box" end
     local range=math.floor(cfg.chatRadius)
     local changed,why=call(cfg.box,"setDistance",range)
@@ -162,21 +286,23 @@ local function localChat(message,tone)
     -- Computronics prepends brackets to its own name. Only strip our
     -- extra prefix once the actual Chat Box name is verified.
     if supports(cfg.box,{"getName","setName"}) then
-        local desired=cfg.chatColors~=false and SECTION.."6Casino"..SECTION.."7"..SECTION.."o" or "Casino"
+        local plainName,styledName=compile(template("prefix"))
+        -- Reset formatting at the end so the two generated brackets match.
+        local desired=cfg.chatColors~=false and styledName..SECTION.."7"..SECTION.."o" or plainName
         local got,current=call(cfg.box,"getName")
         if not got or current~=desired then
             call(cfg.box,"setName",desired)
             got,current=call(cfg.box,"getName")
         end
         if not got or current~=desired then
-            call(cfg.box,"setName","Casino")
+            call(cfg.box,"setName",plainName)
             got,current=call(cfg.box,"getName")
         end
-        if got and (current==desired or current=="Casino") and message:sub(1,8)=="[CASINO]" then
+        if got and (current==desired or current==plainName) and message:sub(1,8)=="[CASINO]" then
             message=message:sub(9):gsub("^%s+","")
         end
     end
-    return sendChat(cfg.box,"say",message,tone or "e",distance)
+    return sendChat(cfg.box,"say",message,tone or "e",formatted,distance)
 end
 if args[1]=="test" then
     print("Owner test: each online owner should receive ONLY their own private test.")
@@ -228,7 +354,8 @@ local function scan()
                 v.last=now;v.missing=false
                 if not record.approved and not v.notified then
                     for _,owner in ipairs(OWNERS) do
-                        if tell(owner,"[CASINO] "..e.name.." needs claim access and a Floppy Disk!") then
+                        local alert,formatted=compile(template("alert"),e.name,owner)
+                        if tell(owner,alert,formatted) then
                             if not v.helper then v.helper=owner end
                         end
                     end
@@ -236,18 +363,9 @@ local function scan()
                 end
                 local due=approvalPending[e.id]
                 if (due and now>=due) or (not due and not v.greeted and now>=v.nextTry) then
-                    local message,tone
-                    if record.approved then
-                        message="[CASINO] Welcome to the Casino, "..e.name.."! Good Luck and enjoy winning!"
-                        tone="a"
-                    elseif v.helper then
-                        message="[CASINO] Welcome to the Casino, "..e.name.."! "..v.helper.." has been notified and will help with your bank card and claim access. Please wait."
-                        tone="c"
-                    else
-                        message="[CASINO] Welcome, "..e.name.."! No owner is available right now. Please wait for assistance."
-                        tone="c"
-                    end
-                    local sent,err=localChat(message,tone)
+                    local key=record.approved and "approved" or v.helper and "pending" or "offline"
+                    local message,formatted=compile(template(key),e.name,v.helper or OWNERS[1])
+                    local sent,err=localChat("[CASINO] "..message,record.approved and "e" or "c",formatted)
                     v.greeted=sent
                     v.nextTry=now+3
                     if due and approvalPending[e.id]==due then approvalPending[e.id]=not sent and (now+3) or nil end
@@ -293,7 +411,8 @@ local function help()
     print("list              show registered and pending guests")
     print("status            show receiver status")
     print("colors on/off     enable or disable chat formatting")
-    print("style aqua/green/gold/soft  change chat palette")
+    print("style aqua/green/gold/soft  change preset palette")
+    print("editor             customize all chat messages")
     print("help / quit")
 end
 local function admin()
@@ -313,6 +432,7 @@ local function admin()
         elseif cmd=="status" then cprint(status.." | Scans: "..scanCount,status:find("Sensor OK",1,true) and "lime" or "red")
         elseif cmd=="colors" then setChatColors(name)
         elseif cmd=="style" then setStyle(name)
+        elseif cmd=="editor" then editor()
         elseif cmd=="help" then help()
         elseif cmd=="quit" then return
         elseif raw~="" then print("Unknown command. Type help.") end
