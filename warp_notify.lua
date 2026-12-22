@@ -100,21 +100,21 @@ local function colored(message,tone)
     local prefix=""
     local body=message
     if message:sub(1,8)=="[CASINO]" then
-        prefix=SECTION.."6[Casino]"
+        prefix=SECTION.."7["..SECTION.."6Casino"..SECTION.."7]"
         body=message:sub(9)
     end
-    body=body:gsub("the Casino","the "..SECTION.."eCasino"..SECTION.."f")
+    body=body:gsub("the Casino","the "..SECTION.."6Casino"..SECTION.."7")
     body=body:gsub(", ([%w_]+)!",function(name)
-        return ", "..SECTION.."b"..name..SECTION.."f!"
+        return ", "..SECTION.."b"..name..SECTION.."7!"
     end)
     body=body:gsub("([%w_]+) has been notified",function(name)
-        return SECTION.."b"..name..SECTION.."f has been notified"
+        return SECTION.."b"..name..SECTION.."7 has been notified"
     end)
     body=body:gsub("Good Luck and enjoy winning!",SECTION.."eGood Luck"..SECTION.."a and enjoy winning!")
     body=body:gsub("([%w_]+) needs claim access and a Floppy Disk!",function(name)
-        return SECTION.."b"..name..SECTION.."f needs "..SECTION.."eclaim access"..SECTION.."f and a "..SECTION.."eFloppy Disk"..SECTION.."f!"
+        return SECTION.."b"..name..SECTION.."7 needs "..SECTION.."eclaim access"..SECTION.."7 and a "..SECTION.."eFloppy Disk"..SECTION.."7!"
     end)
-    return prefix..SECTION.."f"..body..SECTION.."r"
+    return prefix..SECTION.."7"..body..SECTION.."r"
 end
 local call
 local function sendChat(name,method,message,tone,...)
@@ -149,7 +149,7 @@ local function localChat(message,tone)
     -- Computronics prepends brackets to its own name. Only strip our
     -- extra prefix once the actual Chat Box name is verified.
     if supports(cfg.box,{"getName","setName"}) then
-        local desired=cfg.chatColors~=false and SECTION.."6Casino" or "Casino"
+        local desired=cfg.chatColors~=false and SECTION.."6Casino"..SECTION.."7"..SECTION.."o" or "Casino"
         local got,current=call(cfg.box,"getName")
         if not got or current~=desired then
             call(cfg.box,"setName",desired)
