@@ -4,8 +4,8 @@ local args={...}
 local OWNERS={"Aziankevvv"}
 local CONFIG="/casino_reception_config"
 local DB="/casino_reception_visitors"
-local INTERVAL=0.75
-local REARM=12
+local INTERVAL=0.5
+local REARM=1
 local function readData(path,default)
     if not fs.exists(path) and fs.exists(path..".bak") then fs.move(path..".bak",path) end
     if not fs.exists(path) then return default end
@@ -97,10 +97,24 @@ local function cprint(message,tone)
 end
 local SECTION=string.char(167)
 local function colored(message,tone)
-    local body=message:sub(9)
-    body=body:gsub("the Casino","the "..SECTION.."eCasino"..SECTION.."a")
-    body=body:gsub("Good Luck","Good "..SECTION.."eLuck"..SECTION.."a")
-    return SECTION.."e[CASINO]"..SECTION.."a"..body..SECTION.."r"
+    local prefix=""
+    local body=message
+    if message:sub(1,8)=="[CASINO]" then
+        prefix=SECTION.."6[Casino]"
+        body=message:sub(9)
+    end
+    body=body:gsub("the Casino","the "..SECTION.."eCasino"..SECTION.."f")
+    body=body:gsub(", ([%w_]+)!",function(name)
+        return ", "..SECTION.."b"..name..SECTION.."f!"
+    end)
+    body=body:gsub("([%w_]+) has been notified",function(name)
+        return SECTION.."b"..name..SECTION.."f has been notified"
+    end)
+    body=body:gsub("Good Luck and enjoy winning!",SECTION.."eGood Luck"..SECTION.."a and enjoy winning!")
+    body=body:gsub("([%w_]+) needs claim access and a Floppy Disk!",function(name)
+        return SECTION.."b"..name..SECTION.."f needs "..SECTION.."eclaim access"..SECTION.."f and a "..SECTION.."eFloppy Disk"..SECTION.."f!"
+    end)
+    return prefix..SECTION.."f"..body..SECTION.."r"
 end
 local call
 local function sendChat(name,method,message,tone,...)
@@ -132,6 +146,23 @@ local function localChat(message,tone)
     if not checked or type(distance)~="number" or distance<=0 or distance>range then
         return false,"Cannot verify limited chat radius"
     end
+    -- Computronics prepends brackets to its own name. Only strip our
+    -- extra prefix once the actual Chat Box name is verified.
+    if supports(cfg.box,{"getName","setName"}) then
+        local desired=cfg.chatColors~=false and SECTION.."6Casino" or "Casino"
+        local got,current=call(cfg.box,"getName")
+        if not got or current~=desired then
+            call(cfg.box,"setName",desired)
+            got,current=call(cfg.box,"getName")
+        end
+        if not got or current~=desired then
+            call(cfg.box,"setName","Casino")
+            got,current=call(cfg.box,"getName")
+        end
+        if got and (current==desired or current=="Casino") and message:sub(1,8)=="[CASINO]" then
+            message=message:sub(9):gsub("^%s+","")
+        end
+    end
     return sendChat(cfg.box,"say",message,tone or "e",distance)
 end
 if args[1]=="test" then
@@ -147,6 +178,7 @@ if args[1]=="test" then
 end
 local visitors=readData(DB,{})
 local active={}
+local approvalPending={}
 local status="Waiting for sensor"
 local scanCount=0
 local function scan()
@@ -178,8 +210,9 @@ local function scan()
                 elseif old.name~=e.name then old.name=e.name;writeData(DB,visitors) end
                 local record=visitors[e.id]
                 local v=active[e.id]
+                if v and v.missing and now-v.last>=REARM then v=nil;approvalPending[e.id]=nil end
                 if not v then v={last=now,notified=false,greeted=false,helper=nil,nextTry=0};active[e.id]=v end
-                v.last=now
+                v.last=now;v.missing=false
                 if not record.approved and not v.notified then
                     for _,owner in ipairs(OWNERS) do
                         if tell(owner,"[CASINO] "..e.name.." needs claim access and a Floppy Disk!") then
@@ -188,7 +221,8 @@ local function scan()
                     end
                     v.notified=true
                 end
-                if not v.greeted and now>=v.nextTry then
+                local due=approvalPending[e.id]
+                if (due and now>=due) or (not due and not v.greeted and now>=v.nextTry) then
                     local message,tone
                     if record.approved then
                         message="[CASINO] Welcome to the Casino, "..e.name.."! Good Luck and enjoy winning!"
@@ -203,12 +237,18 @@ local function scan()
                     local sent,err=localChat(message,tone)
                     v.greeted=sent
                     v.nextTry=now+3
+                    if due and approvalPending[e.id]==due then approvalPending[e.id]=not sent and (now+3) or nil end
                     if not sent then status="Chat Box failed: "..tostring(err) end
                 end
             end
         end
     end
-    for id,v in pairs(active) do if not seen[id] and now-v.last>=REARM then active[id]=nil end end
+    for id,v in pairs(active) do
+        if not seen[id] then
+            v.missing=true
+            if now-v.last>=REARM then active[id]=nil;approvalPending[id]=nil end
+        end
+    end
     local n=0 for _ in pairs(seen) do n=n+1 end
     status="Sensor OK | "..n.." guest(s) at warp"
     for id,v in pairs(active) do if seen[id] and not v.greeted then status=status.." | Welcome pending";break end end
@@ -227,7 +267,11 @@ end
 local function setApproved(name,approved)
     local id,err=find(name)
     if not id then print(err or "Player not detected yet. Ask them to visit the warp.");return end
+    local wasApproved=visitors[id].approved
     visitors[id].approved=approved;writeData(DB,visitors)
+    if approved and not wasApproved and active[id] then
+        approvalPending[id]=os.clock()+1
+    elseif not approved then approvalPending[id]=nil end
     cprint(visitors[id].name..(approved and ": registered (card AND claim rights confirmed)." or ": registration removed."),approved and "lime" or "orange")
 end
 local function help()
