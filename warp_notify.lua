@@ -96,25 +96,38 @@ local function cprint(message,tone)
     else print(message) end
 end
 local SECTION=string.char(167)
+-- Choose a readable body/name pairing without changing the saved visitors.
+local STYLES={aqua={"b","6"},green={"a","b"},gold={"e","b"},soft={"7","b"}}
+local function setStyle(style)
+    if not STYLES[style] then print("Usage: style aqua / green / gold / soft");return end
+    cfg.style=style;writeData(CONFIG,cfg)
+    print("Chat style: "..style)
+end
+if args[1]=="style" then setStyle(args[2]);return end
 local function colored(message,tone)
+    -- Unapproved arrivals and private claim-access notices are red.
+    -- Plethora servers may reject formatting; sendChat then delivers plain text.
+    if tone=="c" then return SECTION.."c"..message..SECTION.."r" end
+    local pair=STYLES[cfg.style] or STYLES.aqua
+    local plain,nick=SECTION..pair[1],SECTION..pair[2]
     local prefix=""
     local body=message
     if message:sub(1,8)=="[CASINO]" then
         prefix=SECTION.."7["..SECTION.."6Casino"..SECTION.."7]"
         body=message:sub(9)
     end
-    body=body:gsub("the Casino","the "..SECTION.."6Casino"..SECTION.."7")
+    body=body:gsub("the Casino","the "..SECTION.."6Casino"..plain)
     body=body:gsub(", ([%w_]+)!",function(name)
-        return ", "..SECTION.."b"..name..SECTION.."7!"
+        return ", "..nick..name..plain.."!"
     end)
     body=body:gsub("([%w_]+) has been notified",function(name)
-        return SECTION.."b"..name..SECTION.."7 has been notified"
+        return nick..name..plain.." has been notified"
     end)
     body=body:gsub("Good Luck and enjoy winning!",SECTION.."eGood Luck"..SECTION.."a and enjoy winning!")
     body=body:gsub("([%w_]+) needs claim access and a Floppy Disk!",function(name)
-        return SECTION.."b"..name..SECTION.."7 needs "..SECTION.."eclaim access"..SECTION.."7 and a "..SECTION.."eFloppy Disk"..SECTION.."7!"
+        return nick..name..plain.." needs "..SECTION.."eclaim access"..plain.." and a "..SECTION.."eFloppy Disk"..plain.."!"
     end)
-    return prefix..SECTION.."7"..body..SECTION.."r"
+    return prefix..plain..body..SECTION.."r"
 end
 local call
 local function sendChat(name,method,message,tone,...)
@@ -229,10 +242,10 @@ local function scan()
                         tone="a"
                     elseif v.helper then
                         message="[CASINO] Welcome to the Casino, "..e.name.."! "..v.helper.." has been notified and will help with your bank card and claim access. Please wait."
-                        tone="e"
+                        tone="c"
                     else
                         message="[CASINO] Welcome, "..e.name.."! No owner is available right now. Please wait for assistance."
-                        tone="e"
+                        tone="c"
                     end
                     local sent,err=localChat(message,tone)
                     v.greeted=sent
@@ -280,6 +293,7 @@ local function help()
     print("list              show registered and pending guests")
     print("status            show receiver status")
     print("colors on/off     enable or disable chat formatting")
+    print("style aqua/green/gold/soft  change chat palette")
     print("help / quit")
 end
 local function admin()
@@ -294,10 +308,11 @@ local function admin()
             local rows={}
             for _,r in pairs(visitors) do rows[#rows+1]=r.name..(r.approved and " [READY]" or " [PENDING]") end
             table.sort(rows)
-            for _,row in ipairs(rows) do cprint(row,row:find("%[READY%]") and "lime" or "orange") end
+            for _,row in ipairs(rows) do cprint(row,row:find("%[READY%]") and "lime" or "red") end
             if #rows==0 then print("No guests yet.") end
         elseif cmd=="status" then cprint(status.." | Scans: "..scanCount,status:find("Sensor OK",1,true) and "lime" or "red")
         elseif cmd=="colors" then setChatColors(name)
+        elseif cmd=="style" then setStyle(name)
         elseif cmd=="help" then help()
         elseif cmd=="quit" then return
         elseif raw~="" then print("Unknown command. Type help.") end
