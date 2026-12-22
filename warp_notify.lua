@@ -1,9 +1,7 @@
 -- Tekkit SMP 1.12.2 / CC:Tweaked 1.89.2 / Plethora 1.2.3
 -- Install on an OWNER-ONLY computer, never on a public bank terminal.
 local args={...}
-local OWNERS={"Aziankevvv","xgrs","Telepromt"}
-local ownerNames={}
-for _,name in ipairs(OWNERS) do ownerNames[name:lower()]=true end
+local OWNERS={"Aziankevvv"}
 local CONFIG="/casino_reception_config"
 local DB="/casino_reception_visitors"
 local INTERVAL=0.75
@@ -62,7 +60,8 @@ local function numberPrompt(label,default,low,high)
 end
 if args[1]=="setup" then
     print("CASINO RECEPTION - SETUP")
-    local c={recorders={}}
+    local c={recorders={},chatColors=true}
+    print("Private notifications: Aziankevvv only")
     c.sensor=pick("Entity Sensor",sensorMethods)
     c.box=pick("Computronics Chat Box",boxMethods)
     local used={}
@@ -82,7 +81,39 @@ local cfg=readData(CONFIG,nil)
 if type(cfg)~="table" or type(cfg.recorders)~="table" then
     print("Run warp_notify setup first.");return
 end
-local function call(name,method,...)
+-- Only Aziankevvv is ever used, even if an old config contains more recorders.
+local function setChatColors(mode)
+    if mode~="on" and mode~="off" then print("Usage: colors on/off");return end
+    cfg.chatColors=mode=="on";writeData(CONFIG,cfg)
+    print("Chat colors "..mode..". Plain text is used if formatting is rejected.")
+end
+if args[1]=="colors" then setChatColors(args[2]);return end
+local function cprint(message,tone)
+    if term and term.isColor and term.isColor() and term.setTextColor and colors then
+        local previous=term.getTextColor()
+        term.setTextColor(colors[tone] or colors.white)
+        print(message);term.setTextColor(previous)
+    else print(message) end
+end
+local SECTION=string.char(194,167)
+local function colored(message,tone)
+    local body=message:sub(9)
+    body=body:gsub("the Casino","the "..SECTION.."9Casino"..SECTION.."a")
+    body=body:gsub("Good Luck","Good "..SECTION.."eLuck"..SECTION.."a")
+    return SECTION.."9[CASINO]"..SECTION.."a"..body..SECTION.."r"
+end
+local call
+local function sendChat(name,method,message,tone,...)
+    -- Try normal Minecraft formatting, but obey server restrictions.
+    -- If rejected, retry plain text to the SAME recipient only.
+    if cfg.chatColors~=false then
+        local ok,result=call(name,method,colored(message,tone),...)
+        if ok and result~=false then return true,result end
+    end
+    local ok,result=call(name,method,message,...)
+    return ok and result~=false,result
+end
+call=function(name,method,...)
     -- Never call say on a Plethora recorder; it would broadcast globally.
     if not peripheral.isPresent(name) then return false,"Missing "..name end
     return pcall(peripheral.call,name,method,...)
@@ -90,10 +121,9 @@ end
 local function tell(owner,message)
     local name=cfg.recorders[owner]
     if not supports(name,recorderMethods) then return false end
-    local ok,result=call(name,"tell",message)
-    return ok and result~=false
+    return sendChat(name,"tell",message,"c")
 end
-local function localChat(message)
+local function localChat(message,tone)
     if not supports(cfg.box,boxMethods) then return false,"Missing local Chat Box" end
     local range=math.floor(cfg.chatRadius)
     local changed,why=call(cfg.box,"setDistance",range)
@@ -102,8 +132,7 @@ local function localChat(message)
     if not checked or type(distance)~="number" or distance<=0 or distance>range then
         return false,"Cannot verify limited chat radius"
     end
-    local ok,result=call(cfg.box,"say",message,distance)
-    return ok and result~=false,result
+    return sendChat(cfg.box,"say",message,tone or "e",distance)
 end
 if args[1]=="test" then
     print("Owner test: each online owner should receive ONLY their own private test.")
@@ -130,7 +159,7 @@ local function scan()
     local seen={}
     local now=os.clock()
     for _,e in pairs(entities) do
-        if type(e)=="table" and validName(e.name) and not ownerNames[e.name:lower()]
+        if type(e)=="table" and validName(e.name)
             and type(e.id)=="string" and type(e.x)=="number" and type(e.y)=="number" and type(e.z)=="number"
             and e.x*e.x+e.z*e.z<=cfg.radius*cfg.radius and math.abs(e.y)<=cfg.height then
             local old=visitors[e.id]
@@ -153,22 +182,25 @@ local function scan()
                 v.last=now
                 if not record.approved and not v.notified then
                     for _,owner in ipairs(OWNERS) do
-                        if tell(owner,"[CASINO] Spieler "..e.name.." braucht Claim-Rechte und eine Floppy Disk!") then
+                        if tell(owner,"[CASINO] "..e.name.." needs claim access and a Floppy Disk!") then
                             if not v.helper then v.helper=owner end
                         end
                     end
                     v.notified=true
                 end
                 if not v.greeted and now>=v.nextTry then
-                    local message
+                    local message,tone
                     if record.approved then
-                        message="[CASINO] Willkommen im Casino, "..e.name.."! Viel Spass beim Gewinnen!"
+                        message="[CASINO] Welcome to the Casino, "..e.name.."! Good Luck and enjoy winning!"
+                        tone="a"
                     elseif v.helper then
-                        message="[CASINO] Willkommen im Casino, "..e.name.."! "..v.helper.." wurde informiert und hilft dir mit deiner Bankkarte und den Casino-Rechten. Bitte warte kurz."
+                        message="[CASINO] Welcome to the Casino, "..e.name.."! "..v.helper.." has been notified and will help with your bank card and claim access. Please wait."
+                        tone="e"
                     else
-                        message="[CASINO] Willkommen, "..e.name.."! Derzeit ist kein Owner erreichbar. Bitte warte auf Hilfe."
+                        message="[CASINO] Welcome, "..e.name.."! No owner is available right now. Please wait for assistance."
+                        tone="e"
                     end
-                    local sent,err=localChat(message)
+                    local sent,err=localChat(message,tone)
                     v.greeted=sent
                     v.nextTry=now+3
                     if not sent then status="Chat Box failed: "..tostring(err) end
@@ -196,13 +228,14 @@ local function setApproved(name,approved)
     local id,err=find(name)
     if not id then print(err or "Player not detected yet. Ask them to visit the warp.");return end
     visitors[id].approved=approved;writeData(DB,visitors)
-    print(visitors[id].name..(approved and ": registered (card AND claim rights confirmed)." or ": registration removed."))
+    cprint(visitors[id].name..(approved and ": registered (card AND claim rights confirmed)." or ": registration removed."),approved and "lime" or "orange")
 end
 local function help()
     print("approve <player>  confirm card AND claim rights")
     print("revoke <player>   remove registration")
     print("list              show registered and pending guests")
     print("status            show receiver status")
+    print("colors on/off     enable or disable chat formatting")
     print("help / quit")
 end
 local function admin()
@@ -217,9 +250,10 @@ local function admin()
             local rows={}
             for _,r in pairs(visitors) do rows[#rows+1]=r.name..(r.approved and " [READY]" or " [PENDING]") end
             table.sort(rows)
-            for _,row in ipairs(rows) do print(row) end
+            for _,row in ipairs(rows) do cprint(row,row:find("%[READY%]") and "lime" or "orange") end
             if #rows==0 then print("No guests yet.") end
-        elseif cmd=="status" then print(status.." | Scans: "..scanCount)
+        elseif cmd=="status" then cprint(status.." | Scans: "..scanCount,status:find("Sensor OK",1,true) and "lime" or "red")
+        elseif cmd=="colors" then setChatColors(name)
         elseif cmd=="help" then help()
         elseif cmd=="quit" then return
         elseif raw~="" then print("Unknown command. Type help.") end
@@ -231,6 +265,6 @@ end
 if args[1]=="approve" or args[1]=="revoke" then
     setApproved(args[2],args[1]=="approve");return
 end
-print("CASINO RECEPTION - ACTIVE (private owner terminal)")
+cprint("CASINO RECEPTION - ACTIVE (Aziankevvv only)","yellow")
 print("Do not allow guests to access this computer.")
 parallel.waitForAny(watch,admin)
