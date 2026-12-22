@@ -95,12 +95,12 @@ local function cprint(message,tone)
         print(message);term.setTextColor(previous)
     else print(message) end
 end
-local SECTION=string.char(194,167)
+local SECTION=string.char(167)
 local function colored(message,tone)
     local body=message:sub(9)
-    body=body:gsub("the Casino","the "..SECTION.."9Casino"..SECTION.."a")
+    body=body:gsub("the Casino","the "..SECTION.."eCasino"..SECTION.."a")
     body=body:gsub("Good Luck","Good "..SECTION.."eLuck"..SECTION.."a")
-    return SECTION.."9[CASINO]"..SECTION.."a"..body..SECTION.."r"
+    return SECTION.."e[CASINO]"..SECTION.."a"..body..SECTION.."r"
 end
 local call
 local function sendChat(name,method,message,tone,...)
