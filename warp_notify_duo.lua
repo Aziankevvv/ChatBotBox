@@ -140,7 +140,7 @@ local function defaultTemplate(key)
     local pair=STYLES[cfg.style] or STYLES.aqua
     local body,nick="&"..pair[1],"&"..pair[2]
     local defaults={
-        pending="&cWelcome to the Casino, {player}! {owner} has been notified and will help with your bank card and claim access. Please wait.",
+        pending="&a&lWelcome&r&a to the &6&lCasino&a, &b&l{player}&a! &b&l{owners}&c received your request. An owner will be with you shortly to help with your &nbank card and claim access&r&c. Please wait.",
         approved=body.."Welcome to the &6Casino"..body..", "..nick.."{player}"..body.."! &eGood Luck&a and enjoy winning!",
         offline="&cWelcome, {player}! No owner is available right now. Please wait for assistance.",
         alert="&c[CASINO] {player} needs claim access and a Floppy Disk!",
@@ -151,8 +151,10 @@ end
 local function template(key)
     return type(cfg.templates)=="table" and cfg.templates[key] or defaultTemplate(key)
 end
-local function compile(raw,player,owner)
-    raw=raw:gsub("{player}",function() return player or "Player" end):gsub("{owner}",function() return owner or OWNERS[1] end)
+local function compile(raw,player,owner,owners)
+    raw=raw:gsub("{player}",function() return player or "Player" end)
+        :gsub("{owners}",function() return owners or owner or OWNERS[1] end)
+        :gsub("{owner}",function() return owner or OWNERS[1] end)
     local plain,styled={},{}
     local i=1
     while i<=#raw do
@@ -172,10 +174,10 @@ local function setTemplate(key,value)
     if type(cfg.templates)~="table" then cfg.templates={} end
     if value==":default" then cfg.templates[key]=nil;writeData(CONFIG,cfg);return true end
     if #value>400 or value:find("[^ -~]") then return false,"Use printable ASCII and & formatting codes (max 400 characters)." end
-    if key=="prefix" and (value:find("{player}",1,true) or value:find("{owner}",1,true)) then
+    if key=="prefix" and (value:find("{player}",1,true) or value:find("{owner}",1,true) or value:find("{owners}",1,true)) then
         return false,"The Chat Box name is fixed, without player placeholders."
     end
-    local plain=compile(value,string.rep("W",16),OWNERS[1])
+    local plain=compile(value,string.rep("W",16),OWNERS[1],table.concat(OWNERS," and "))
     local limit=key=="alert" and 100 or key=="prefix" and 24 or 240
     if plain:match("^%s*$") or #plain>limit then return false,"Visible text must contain 1-"..limit.." characters, including names." end
     if key=="prefix" and (plain:find("[",1,true) or plain:find("]",1,true)) then
@@ -189,7 +191,7 @@ local PREVIEW_COLORS={
     c="red",d="magenta",e="yellow",f="white",r="white",
 }
 local function preview(key)
-    local plain,styled=compile(template(key),"Aziankevvv",OWNERS[1])
+    local plain,styled=compile(template(key),"Aziankevvv",OWNERS[1],table.concat(OWNERS," and "))
     if not (term and term.isColor and term.isColor() and term.setTextColor and colors) then print(plain);return end
     local previous=term.getTextColor()
     if key=="prefix" then write("[") end
@@ -228,7 +230,8 @@ local function editor()
             print("&l bold &o italic &n underline")
             print("&m strike &k obfuscated &r reset")
             print("&& literal ampersand")
-            print("{player} visitor name; {owner} owner name")
+            print("{player} visitor; {owner} first reached owner")
+            print("{owners} all reached owners (First welcome)")
         else
             local field=FIELDS[tonumber(answer) or 0]
             if field then
@@ -375,12 +378,13 @@ local function scan()
                 local record=visitors[e.id]
                 local v=active[e.id]
                 if v and v.missing and now-v.last>=REARM then v=nil;approvalPending[e.id]=nil end
-                if not v then v={last=now,notified=false,greeted=false,helper=nil,nextTry=0};active[e.id]=v end
+                if not v then v={last=now,notified=false,greeted=false,helper=nil,helpers={},nextTry=0};active[e.id]=v end
                 v.last=now;v.missing=false
                 if not record.approved and not v.notified then
                     for _,owner in ipairs(OWNERS) do
                         local alert,formatted=compile(template("alert"),e.name,owner)
                         if tell(owner,alert,formatted) then
+                            v.helpers[#v.helpers+1]=owner
                             if not v.helper then v.helper=owner end
                         end
                     end
@@ -389,7 +393,10 @@ local function scan()
                 local due=approvalPending[e.id]
                 if (due and now>=due) or (not due and not v.greeted and now>=v.nextTry) then
                     local key=record.approved and "approved" or v.helper and "pending" or "offline"
-                    local message,formatted=compile(template(key),e.name,v.helper or OWNERS[1])
+                    -- Keep {owner} compatible with old custom templates.
+                    -- {owners} names only recorders whose private tell succeeded.
+                    local reached=#v.helpers>0 and table.concat(v.helpers," and ") or "No owner"
+                    local message,formatted=compile(template(key),e.name,v.helper or OWNERS[1],reached)
                     local sent,err=localChat("[CASINO] "..message,record.approved and "e" or "c",formatted)
                     v.greeted=sent
                     v.nextTry=now+3
